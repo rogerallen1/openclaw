@@ -58,13 +58,15 @@ Provider usage is cached for 60 seconds; set `models.usage.cacheTtlMs` to change
 
 Since v2026.5.7, `openclaw channels list` no longer prints provider usage; it points users to `openclaw status` or `openclaw models list` instead.
 
-`/usage cost` warns that the **Today** and **Last 30d** totals may be incomplete
-if their aggregate cache is refreshing, partial, or stale, and suggests running
-the command again later. The **Session** total waits up to ten seconds for pending
-refreshes, then shows the last known total marked **stale** while refresh continues.
-Without a cached total, it shows **Session n/a**. The CLI
-`openclaw gateway usage-cost` also reports the recorded cache state before its
-totals.
+`/usage cost` in chats and the TUI retries non-fresh aggregate cache reads
+twice (5 and 10 seconds later) before warning that the **Today** and **Last 30d**
+totals may be incomplete if their aggregate cache is refreshing, partial, or
+stale, and suggests running the command again later. A retry read that fails
+keeps the last successful totals with the same warning. The **Session** total
+waits up to ten seconds for pending refreshes, then shows the last known total
+marked **stale** while refresh continues. Without a cached total, it shows
+**Session n/a**. The CLI `openclaw gateway usage-cost` reports the recorded
+cache state before its totals without retrying.
 
 The Control UI checks incomplete provider usage again after 5, 10, and 20 seconds.
 Session usage refreshes as its background projection publishes progress. Until a

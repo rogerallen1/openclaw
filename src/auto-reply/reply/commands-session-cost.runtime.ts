@@ -5,6 +5,7 @@ import type { SessionEntry } from "../../config/sessions/types.js";
 import type { OpenClawConfig } from "../../config/types.openclaw.js";
 import { loadCostUsageSummary, loadSessionCostSummary } from "../../infra/session-cost-usage.js";
 import { DEFAULT_AGENT_ID, isUnscopedSessionKeySentinel } from "../../routing/session-key.js";
+import { sleep } from "../../utils/sleep.js";
 import { formatTokenCount } from "../../utils/token-format.js";
 import { formatCostUsageCachePrefix, formatUsd } from "../../utils/usage-format.js";
 
@@ -54,10 +55,30 @@ export async function loadCurrentSessionCostSummary(params: SessionCostTarget) {
   });
 }
 
+const CHANNEL_USAGE_COST_RETRY_LIMIT = 2;
+const CHANNEL_USAGE_COST_RETRY_BASE_MS = 5_000;
+
 export async function formatSessionUsageCostSummary(params: SessionCostTarget): Promise<string> {
   const agentId = resolveSessionCostAgentId(params);
-  const sessionSummary = await loadCurrentSessionCostSummary(params);
-  const summary = await loadCostUsageSummary({ config: params.cfg, agentId });
+  let sessionSummary = await loadCurrentSessionCostSummary(params);
+  let summary = await loadCostUsageSummary({ config: params.cfg, agentId });
+  for (
+    let attempt = 1;
+    attempt <= CHANNEL_USAGE_COST_RETRY_LIMIT &&
+    summary.cacheStatus &&
+    summary.cacheStatus.status !== "fresh";
+    attempt += 1
+  ) {
+    await sleep(CHANNEL_USAGE_COST_RETRY_BASE_MS * 2 ** (attempt - 1));
+    try {
+      const nextSessionSummary = await loadCurrentSessionCostSummary(params);
+      const nextSummary = await loadCostUsageSummary({ config: params.cfg, agentId });
+      sessionSummary = nextSessionSummary;
+      summary = nextSummary;
+    } catch {
+      break;
+    }
+  }
 
   const sessionCost = formatUsd(sessionSummary?.totalCost);
   const sessionTokens = sessionSummary?.totalTokens

@@ -199,6 +199,79 @@ describe("handleUsageCommand", () => {
     });
     expect(params.sessionStore?.[params.sessionKey]?.responseUsage).toBe(expectedUsage);
   });
+
+  it("retries a non-fresh aggregate read until the cache is fresh", async () => {
+    vi.useFakeTimers();
+    try {
+      loadCostUsageSummaryMock
+        .mockResolvedValueOnce({
+          updatedAt: 0,
+          days: 30,
+          daily: [],
+          totals: buildCostTotals({ totalCost: 1.11 }),
+          cacheStatus: { status: "partial", cachedFiles: 0, pendingFiles: 2, staleFiles: 2 },
+        })
+        .mockResolvedValueOnce({
+          updatedAt: 0,
+          days: 30,
+          daily: [],
+          totals: buildCostTotals({ totalCost: 4.56 }),
+          cacheStatus: { status: "fresh", cachedFiles: 2, pendingFiles: 0, staleFiles: 0 },
+        });
+      const pending = handleUsageCommand(buildUsageParams(), true);
+      await vi.advanceTimersByTimeAsync(5_000);
+      const result = await pending;
+      expect(result?.reply?.text).not.toContain("incomplete");
+      expect(result?.reply?.text).toContain("Last 30d $4.56");
+      expect(loadCostUsageSummaryMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the incomplete-data note when the cache never becomes fresh", async () => {
+    vi.useFakeTimers();
+    try {
+      loadCostUsageSummaryMock.mockResolvedValue({
+        updatedAt: 0,
+        days: 30,
+        daily: [],
+        totals: buildCostTotals({ totalCost: 1.11, missingCostEntries: 1 }),
+        cacheStatus: { status: "stale", cachedFiles: 0, pendingFiles: 2, staleFiles: 2 },
+      });
+      const pending = handleUsageCommand(buildUsageParams(), true);
+      await vi.runAllTimersAsync();
+      const result = await pending;
+      expect(result?.reply?.text).toContain("Usage totals may be incomplete (stale)");
+      expect(loadCostUsageSummaryMock).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the partial result when a retry read fails", async () => {
+    vi.useFakeTimers();
+    try {
+      loadCostUsageSummaryMock
+        .mockResolvedValueOnce({
+          updatedAt: 0,
+          days: 30,
+          daily: [],
+          totals: buildCostTotals({ totalCost: 1.11 }),
+          cacheStatus: { status: "partial", cachedFiles: 0, pendingFiles: 2, staleFiles: 2 },
+        })
+        .mockRejectedValueOnce(new Error("overview read timed out"));
+      const pending = handleUsageCommand(buildUsageParams(), true);
+      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.runAllTimersAsync();
+      const result = await pending;
+      expect(result?.reply?.text).toContain("Last 30d $1.11");
+      expect(result?.reply?.text).toContain("incomplete");
+      expect(loadCostUsageSummaryMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("handleFastCommand", () => {
